@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tabungan Siswa</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--tx:#1f2937;--mu:#6b7280;--pr:#0f766e;--bd:#e5e7eb;--rd:#dc2626}
+@media(prefers-color-scheme:dark){:root{--bg:#111827;--card:#1f2937;--tx:#f3f4f6;--mu:#9ca3af;--pr:#14b8a6;--bd:#374151}}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--tx)}
+header{background:var(--pr);color:#fff;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+header b{font-size:18px}nav{display:flex;gap:6px;padding:10px 12px;overflow-x:auto;background:var(--card);border-bottom:1px solid var(--bd)}
+nav button{white-space:nowrap}main{max-width:1000px;margin:0 auto;padding:14px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.stat small{color:var(--mu)}.stat div{font-size:24px;font-weight:700;margin-top:4px}
+input,select,textarea,button{font:inherit;padding:10px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--tx);width:100%}
+button{width:auto;cursor:pointer;background:var(--bg)}button.p{background:var(--pr);color:#fff;border-color:var(--pr)}button.d{color:var(--rd)}nav button.on{background:var(--pr);color:#fff}
+label{display:block;font-size:13px;color:var(--mu);margin:10px 0 4px}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:end}.row>*{flex:1;min-width:140px}
+.tw{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:8px;border-bottom:1px solid var(--bd);text-align:left;white-space:nowrap}
+.in{color:#16a34a}.out{color:var(--rd)}.hide{display:none!important}h3{margin:0 0 8px}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#111;color:#fff;padding:10px 16px;border-radius:8px;z-index:9}
+#login{max-width:340px;margin:12vh auto;padding:14px}
+.modal{position:fixed;inset:0;background:#0007;display:flex;align-items:center;justify-content:center;padding:14px;z-index:8}.modal .card{width:100%;max-width:420px;margin:0}
+</style>
+</head>
+<body>
+<div id="login"><div class="card"><h3>🏦 Tabungan Siswa</h3>
+<label>Username</label><input id="lu" autocomplete="username"><label>Password</label><input id="lp" type="password" autocomplete="current-password">
+<p><button class="p" style="width:100%" onclick="doLogin()">Masuk</button></p><small id="le" class="out"></small></div></div>
+
+<div id="app" class="hide">
+<header><b>🏦 Tabungan Siswa</b><span><span id="who"></span> <button onclick="logout()">Keluar</button></span></header>
+<nav id="nav"></nav>
+<main>
+<section id="p-dash" class="pg"></section>
+<section id="p-trx" class="pg hide"></section>
+<section id="p-sis" class="pg hide"></section>
+<section id="p-lap" class="pg hide"></section>
+<section id="p-usr" class="pg hide"></section>
+</main></div>
+<div id="toast" class="hide"></div>
+<div id="modal" class="modal hide"></div>
+
+<script>
+let T=localStorage.getItem('tk'),ME=null,STU=[],charts={};
+const $=s=>document.querySelector(s),rp=n=>'Rp '+Number(n||0).toLocaleString('id-ID');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const kls=s=>s.grade+(s.section||''),isA=()=>ME&&ME.role==='admin';
+const today=()=>new Date(Date.now()+7*36e5).toISOString().slice(0,10);
+const ta=()=>{const d=new Date(),y=d.getFullYear();return d.getMonth()>=6?y+'/'+(y+1):(y-1)+'/'+y};
+const tgl=s=>new Date(s).toLocaleString('id-ID',{timeZone:'Asia/Jakarta',dateStyle:'medium',timeStyle:'short'});
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.remove('hide');setTimeout(()=>t.classList.add('hide'),2800)}
+async function api(u,m='GET',b){
+  const r=await fetch('/api/'+u,{method:m,headers:{'Content-Type':'application/json',Authorization:'Bearer '+T},body:b?JSON.stringify(b):undefined});
+  const d=await r.json().catch(()=>({}));
+  if(r.status===401&&u!=='login')logout();
+  if(!r.ok)throw new Error(d.error||'Terjadi kesalahan');return d}
+const run=async f=>{try{await f()}catch(e){toast(e.message)}};
+
+async function doLogin(){try{const d=await api('login','POST',{username:$('#lu').value,password:$('#lp').value});T=d.token;localStorage.setItem('tk',T);start()}catch(e){$('#le').textContent=e.message}}
+function logout(){localStorage.removeItem('tk');T=null;location.reload()}
+$('#lp').addEventListener('keydown',e=>e.key==='Enter'&&doLogin());
+async function start(){
+  try{ME=await api('me')}catch{return}
+  $('#login').classList.add('hide');$('#app').classList.remove('hide');$('#who').textContent=ME.username+' ('+ME.role+')';
+  const tabs=[['dash','📊 Dashboard'],['trx','💰 Transaksi'],['sis','🎓 Data Santri'],['lap','📄 Laporan']];if(isA())tabs.push(['usr','👤 Pengguna']);
+  $('#nav').innerHTML=tabs.map(t=>`<button data-p="${t[0]}" onclick="go('${t[0]}')">${t[1]}</button>`).join('');go('dash')}
+function go(p){document.querySelectorAll('.pg').forEach(x=>x.classList.add('hide'));$('#p-'+p).classList.remove('hide');
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.p===p));run(()=>({dash,trx,sis,lap,usr})[p]())}
+function chart(id,type,labels,sets){if(charts[id])charts[id].destroy();charts[id]=new Chart($('#'+id),{type,data:{labels,datasets:sets},options:{responsive:true,animation:false}})}
+const DS=(r)=>[{label:'Masuk',data:r.map(x=>x.masuk),backgroundColor:'#16a34a',borderColor:'#16a34a'},{label:'Keluar',data:r.map(x=>x.keluar),backgroundColor:'#dc2626',borderColor:'#dc2626'}];
+
+// ---------- Dashboard
+async function dash(){const d=await api('dashboard');
+  $('#p-dash').innerHTML=`<div class="grid"><div class="card stat"><small>Siswa yang menabung</small><div>${d.menabung}</div></div>
+  <div class="card stat"><small>Total uang tabungan</small><div>${rp(d.total)}</div></div>
+  <div class="card stat"><small>Masuk 30 hari</small><div class="in">${rp(d.masuk30)}</div></div>
+  <div class="card stat"><small>Keluar 30 hari</small><div class="out">${rp(d.keluar30)}</div></div></div>
+  <div class="card"><h3>Laporan Uang Masuk & Keluar (30 hari terakhir)</h3><canvas id="c1" height="120"></canvas></div>`;
+  chart('c1','bar',d.perHari.map(x=>x.tgl.slice(5)),DS(d.perHari))}
+
+// ---------- Transaksi (Menabung / Mengambil)
+async function trx(){STU=await api('students');
+  $('#p-trx').innerHTML=(isA()?`<div class="card"><h3>Menabung / Mengambil</h3>
+  <div class="row"><div><label>Jenis</label><select id="tt"><option value="setor">Menabung</option><option value="tarik">Mengambil</option></select></div>
+  <div><label>Cara</label><select id="tm"><option value="tunai">Tunai</option><option value="transfer">Transfer</option></select></div>
+  <div><label>Tanggal transaksi</label><input type="date" id="tdt" value="${today()}" max="${today()}"></div></div>
+  <label>Nama siswa (ketik untuk mencari)</label><input id="tn" list="dl" placeholder="Ketik nama..." oninput="pick()"><datalist id="dl">${STU.map(s=>`<option value="${esc(s.name)} — ${kls(s)}">`).join('')}</datalist>
+  <div class="row"><div><label>Kelas</label><input id="tk" readonly></div><div><label>Saldo saat ini</label><input id="ts" readonly></div></div>
+  <div class="row"><div><label>Nominal (Rp)</label><input id="ta" type="number" min="1" inputmode="numeric"></div><div><label>Catatan</label><input id="tc"></div></div>
+  <p><button class="p" onclick="saveTrx()">Simpan Transaksi</button> <button onclick="SEL?kartu(SEL.id):toast('Pilih nama siswa dulu')">🖨 Cetak Kartu Tabungan</button></p><div id="nota"></div></div>`:'')+
+  `<div class="card"><h3>Riwayat Transaksi</h3><input id="ts2" placeholder="Cari nama siswa..." oninput="histo()"><div class="tw" id="hist"></div></div>`;histo()}
+let SEL=null;
+function pick(){SEL=STU.find(s=>$('#tn').value===s.name+' — '+kls(s))||null;$('#tk').value=SEL?kls(SEL):'';$('#ts').value=SEL?rp(SEL.balance):''}
+async function saveTrx(){await run(async()=>{if(!SEL)throw new Error('Pilih nama siswa dari daftar');
+  const t=await api('transactions','POST',{student_id:SEL.id,type:$('#tt').value,method:$('#tm').value,amount:$('#ta').value,note:$('#tc').value,date:$('#tdt').value});
+  t.name=SEL.name;t.grade=SEL.grade;t.section=SEL.section;window.LAST=t;toast('Transaksi tersimpan ✔');
+  $('#nota').innerHTML=`<div class="card"><b>Nota ${esc(t.type==='setor'?'Tabungan':'Pengambilan')} NT-${String(t.id).padStart(5,'0')}</b><br>${esc(t.name)} • ${rp(t.amount)} • Saldo ${rp(t.balance)}
+  <p><button class="p" onclick="notaPdf(LAST)">⬇ Unduh PDF</button> <button onclick="$('#nota').innerHTML=''">Tutup (sudah tersimpan)</button></p></div>`;
+  STU=await api('students');$('#tn').value='';$('#ta').value='';$('#tc').value='';pick();histo()})}
+async function histo(){await run(async()=>{const r=await api('transactions?q='+encodeURIComponent($('#ts2')?.value||''));window.H=r;
+  $('#hist').innerHTML=`<table><tr><th>Tanggal</th><th>Nama</th><th>Kelas</th><th>Jenis</th><th>Cara</th><th>Nominal</th><th></th></tr>${r.map((t,i)=>`<tr><td>${tgl(t.created_at)}</td><td>${esc(t.name)}</td><td>${kls(t)}</td>
+  <td class="${t.type==='setor'?'in':'out'}">${t.type==='setor'?'Menabung':'Mengambil'}</td><td>${t.method}</td><td>${rp(t.amount)}</td>
+  <td><button onclick="notaPdf(H[${i}])">Nota</button>${isA()?` <button onclick="edTrx(${i})">Edit</button> <button class="d" onclick="delTrx(${t.id})">Hapus</button>`:''}</td></tr>`).join('')}</table>`})}
+function edTrx(i){const t=H[i];$('#modal').innerHTML=`<div class="card"><h3>Edit Transaksi</h3><small>${esc(t.name)} • ${kls(t)} • ${t.type==='setor'?'Menabung':'Mengambil'}</small>
+  <label>Tanggal</label><input type="date" id="et-d" value="${new Date(t.created_at).toLocaleDateString('sv-SE',{timeZone:'Asia/Jakarta'})}" max="${today()}">
+  <label>Nominal (Rp)</label><input type="number" id="et-a" value="${t.amount}" min="1">
+  <label>Cara</label><select id="et-m"><option value="tunai" ${t.method==='tunai'?'selected':''}>Tunai</option><option value="transfer" ${t.method==='transfer'?'selected':''}>Transfer</option></select>
+  <label>Catatan</label><input id="et-c" value="${esc(t.note)}">
+  <p><button class="p" onclick="saveEd(${t.id})">Simpan</button> <button onclick="$('#modal').classList.add('hide')">Batal</button></p></div>`;$('#modal').classList.remove('hide')}
+function saveEd(id){run(async()=>{await api('transactions/'+id,'PUT',{date:$('#et-d').value,amount:$('#et-a').value,method:$('#et-m').value,note:$('#et-c').value});$('#modal').classList.add('hide');toast('Diubah ✔');trx()})}
+async function delTrx(id){if(confirm('Hapus transaksi ini?'))run(async()=>{await api('transactions/'+id,'DELETE');toast('Dihapus');trx()})}
+function notaPdf(t){const {jsPDF}=window.jspdf,d=new jsPDF({format:[100,140]});let y=14;
+  const L=(a,b)=>{d.setFontSize(10);d.text(a,8,y);d.text(String(b),92,y,{align:'right'});y+=8};
+  d.setFontSize(14);d.text('NOTA TABUNGAN SISWA',50,y,{align:'center'});y+=8;d.line(8,y,92,y);y+=8;
+  L('No. Nota','NT-'+String(t.id).padStart(5,'0'));L('Tanggal',tgl(t.created_at));L('Nama',t.name);L('Kelas',kls(t));
+  L('Jenis',t.type==='setor'?'Menabung':'Mengambil');L('Cara',t.method==='transfer'?'Transfer':'Tunai');L('Nominal',rp(t.amount));
+  if(t.note)L('Catatan',t.note);if(t.balance!==undefined)L('Saldo akhir',rp(t.balance));y+=4;d.line(8,y,92,y);y+=8;L('Petugas',t.created_by||'-');
+  d.save('nota-'+t.id+'.pdf')}
+
+// ---------- Data Santri
+async function sis(){const r=await api('students?all=1');window.S=r;
+  $('#p-sis').innerHTML=(isA()?`<div class="card"><h3 id="sh">Tambah Data Santri</h3><input type="hidden" id="si">
+  <label>Nama Lengkap</label><input id="sn"><label>Alamat</label><input id="sa">
+  <div class="row"><div><label>Kelas</label><select id="sg">${[...Array(12)].map((_,i)=>`<option>${i+1}</option>`).join('')}</select></div>
+  <div><label>Rombel (A/B, opsional)</label><input id="sc" maxlength="3"></div><div><label>Tahun Ajaran</label><input id="sy" value="${ta()}"></div></div>
+  <p><button class="p" onclick="saveSis()">Simpan</button> <button onclick="sis()">Batal</button></p></div>
+  <div class="card"><h3>Impor dari Excel</h3><small>Kolom: Nama Lengkap, Alamat, Kelas (contoh 7A), Tahun Ajaran. Data ganda otomatis dilewati.</small>
+  <div class="row"><input type="file" id="xf" accept=".xlsx,.xls,.csv"><button class="p" onclick="impSis()">Impor</button><button onclick="tplSis()">⬇ Unduh Template</button></div></div>
+  <div class="card"><h3>Naik Kelas Otomatis</h3><small>Saat tahun ajaran baru, semua siswa aktif naik 1 kelas. Kelas tertinggi menjadi alumni (data & saldo tetap tersimpan).</small>
+  <div class="row"><input id="py" value="${ta()}"><button class="p" onclick="promo()">Ganti Tahun Ajaran</button></div></div>`:'')+
+  `<div class="card"><h3>Daftar Santri</h3><input placeholder="Cari nama..." oninput="fSis(this.value)"><div class="tw" id="sl"></div></div>`;fSis('')}
+function fSis(v){const r=S.filter(s=>s.name.toLowerCase().includes(v.toLowerCase()));
+  $('#sl').innerHTML=`<table><tr><th>Nama</th><th>Alamat</th><th>Kelas</th><th>Tahun Ajaran</th><th>Saldo</th><th>Status</th><th></th></tr>${r.map(s=>`<tr><td>${esc(s.name)}</td><td>${esc(s.address)}</td><td>${kls(s)}</td><td>${s.academic_year}</td><td>${rp(s.balance)}</td><td>${s.active?'Aktif':'Alumni'}</td>
+  <td><button onclick="kartu(${s.id})">🖨 Kartu</button>${isA()?` <button onclick="edSis(${s.id})">Edit</button> <button class="d" onclick="delSis(${s.id})">Hapus</button>`:''}</td></tr>`).join('')}</table>`}
+function edSis(id){const s=S.find(x=>x.id===id);$('#sh').textContent='Edit Data Santri';si.value=id;sn.value=s.name;sa.value=s.address||'';sg.value=s.grade;sc.value=s.section;sy.value=s.academic_year;scrollTo(0,0)}
+function saveSis(){run(async()=>{const b={name:sn.value,address:sa.value,grade:sg.value,section:sc.value,academic_year:sy.value};
+  await api('students'+(si.value?'/'+si.value:''),si.value?'PUT':'POST',b);toast('Tersimpan ✔');sis()})}
+function delSis(id){if(confirm('Hapus santri ini?'))run(async()=>{await api('students/'+id,'DELETE');toast('Dihapus');sis()})}
+function promo(){if(confirm('Naikkan semua siswa aktif ke kelas berikutnya? Tindakan ini sebaiknya dilakukan sekali per tahun ajaran.'))run(async()=>{const r=await api('promote','POST',{academic_year:py.value});toast('Selesai. Alumni baru: '+r.alumni);sis()})}
+
+// ---------- Kartu tabungan (PDF), Impor & Template Excel
+async function kartu(id){await run(async()=>{const {student:s,rows}=await api(`students/${id}/card`),{jsPDF}=window.jspdf,d=new jsPDF({format:'a5'}),X=[8,32,58,86,114];let y=16;
+  const head=()=>{d.setFontSize(13);d.text('KARTU TABUNGAN SISWA',74,y,{align:'center'});y+=8;d.setFontSize(9);d.text('Nama: '+s.name,8,y);d.text('Kelas: '+kls(s),100,y);y+=5;
+    d.text('Alamat: '+(s.address||'-').slice(0,45),8,y);d.text('T.A.: '+s.academic_year,100,y);y+=7;
+    d.setFont(undefined,'bold');['Tanggal','Ket.','Masuk','Keluar','Saldo'].forEach((h,i)=>d.text(h,X[i],y));d.setFont(undefined,'normal');y+=2;d.line(8,y,140,y);y+=5};
+  head();
+  rows.forEach(r=>{if(y>195){d.addPage();y=16;head()}const m=r.type==='setor';
+    d.text(new Date(r.created_at).toLocaleDateString('id-ID',{timeZone:'Asia/Jakarta'}),X[0],y);d.text((m?'Setor ':'Tarik ')+(r.method==='transfer'?'TF':'Tunai'),X[1],y);
+    d.text(m?rp(r.amount):'-',X[2],y);d.text(m?'-':rp(r.amount),X[3],y);d.text(rp(r.saldo),X[4],y);y+=6});
+  d.line(8,y-2,140,y-2);d.setFont(undefined,'bold');d.text('Saldo akhir',X[0],y+4);d.text(rp(rows.length?rows[rows.length-1].saldo:0),X[4],y+4);
+  d.save('kartu-'+s.name.replace(/\s+/g,'-')+'.pdf')})}
+function impSis(){const f=$('#xf').files[0];if(!f)return toast('Pilih file Excel dulu');
+  run(async()=>{const wb=XLSX.read(await f.arrayBuffer()),raw=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:''});
+    const g=(r,...k)=>{for(const x of Object.keys(r))if(k.includes(x.trim().toLowerCase()))return r[x];return ''};
+    const rows=raw.map(r=>({name:g(r,'nama lengkap','nama'),address:g(r,'alamat'),kelas:g(r,'kelas'),academic_year:g(r,'tahun ajaran')}));
+    const r=await api('students/import','POST',{rows});toast(`Berhasil ${r.ok}, dilewati ${r.skip}, gagal ${r.errors.length}`);
+    if(r.errors.length)alert(r.errors.slice(0,15).join('\n'));sis()})}
+function tplSis(){const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['Nama Lengkap','Alamat','Kelas','Tahun Ajaran'],['Ahmad Fauzi','Jl. Mawar No. 1, Surakarta','7A',ta()]]),'Siswa');
+  XLSX.writeFile(wb,'template-data-santri.xlsx')}
+
+// ---------- Laporan
+async function lap(){const m=today().slice(0,8)+'01';
+  $('#p-lap').innerHTML=`<div class="card"><h3>Laporan Transaksi</h3><div class="row"><div><label>Dari tanggal</label><input type="date" id="lf" value="${m}"></div>
+  <div><label>Sampai tanggal</label><input type="date" id="lt" value="${today()}"></div><button class="p" onclick="runLap()">Tampilkan</button></div></div><div id="lr"></div>`;runLap()}
+async function runLap(){await run(async()=>{const r=await api(`report?from=${lf.value}&to=${lt.value}`);window.R=r;
+  $('#lr').innerHTML=`<div class="grid"><div class="card stat"><small>Total Masuk</small><div class="in">${rp(r.masuk)}</div></div><div class="card stat"><small>Total Keluar</small><div class="out">${rp(r.keluar)}</div></div>
+  <div class="card stat"><small>Jumlah Transaksi</small><div>${r.jumlah}</div></div></div>
+  <div class="card"><h3>Grafik Harian</h3><canvas id="g1" height="110"></canvas></div><div class="card"><h3>Grafik per Siswa</h3><canvas id="g2" height="110"></canvas></div>
+  <div class="card"><h3>Total per Siswa</h3><div class="tw"><table><tr><th>Nama</th><th>Kelas</th><th>Masuk</th><th>Keluar</th></tr>${r.perSiswa.map(s=>`<tr><td>${esc(s.name)}</td><td>${kls(s)}</td><td class="in">${rp(s.masuk)}</td><td class="out">${rp(s.keluar)}</td></tr>`).join('')}</table></div>
+  <p><button class="p" onclick="lapPdf()">⬇ Unduh PDF</button></p></div>`;
+  chart('g1','bar',r.perHari.map(x=>x.tgl.slice(5)),DS(r.perHari));chart('g2','bar',r.perSiswa.map(x=>x.name),DS(r.perSiswa))})}
+function lapPdf(){const {jsPDF}=window.jspdf,d=new jsPDF(),r=R;let y=16;
+  d.setFontSize(15);d.text('Laporan Transaksi Tabungan Siswa',14,y);y+=7;d.setFontSize(10);d.text(`Periode: ${lf.value} s/d ${lt.value}`,14,y);y+=7;
+  d.text(`Total masuk: ${rp(r.masuk)}   Total keluar: ${rp(r.keluar)}   Transaksi: ${r.jumlah}`,14,y);y+=6;
+  d.addImage($('#g1').toDataURL('image/png',1),'PNG',14,y,180,70);y+=76;d.addImage($('#g2').toDataURL('image/png',1),'PNG',14,y,180,70);d.addPage();y=16;
+  d.setFont(undefined,'bold');d.text('Nama',14,y);d.text('Kelas',100,y);d.text('Masuk',130,y);d.text('Keluar',165,y);d.setFont(undefined,'normal');y+=7;
+  r.perSiswa.forEach(s=>{if(y>280){d.addPage();y=16}d.text(s.name.slice(0,40),14,y);d.text(kls(s),100,y);d.text(rp(s.masuk),130,y);d.text(rp(s.keluar),165,y);y+=7});
+  d.save(`laporan-${lf.value}_${lt.value}.pdf`)}
+
+// ---------- Pengguna (admin)
+async function usr(){const r=await api('users');
+  $('#p-usr').innerHTML=`<div class="card"><h3>Buat Akun Baru</h3><div class="row"><div><label>Username</label><input id="uu"></div><div><label>Password (min. 6)</label><input id="up" type="password"></div>
+  <div><label>Peran</label><select id="ur"><option value="user">User (hanya melihat)</option><option value="admin">Admin</option></select></div></div>
+  <p><button class="p" onclick="addUsr()">Buat Akun</button></p></div><div class="card tw"><table><tr><th>Username</th><th>Peran</th><th></th></tr>${r.map(u=>`<tr><td>${esc(u.username)}</td><td>${u.role}</td>
+  <td><button onclick="pwUsr(${u.id})">Reset Password</button> <button class="d" onclick="delUsr(${u.id})">Hapus</button></td></tr>`).join('')}</table></div>`}
+function addUsr(){run(async()=>{await api('users','POST',{username:uu.value,password:up.value,role:ur.value});toast('Akun dibuat ✔');usr()})}
+function pwUsr(id){const p=prompt('Password baru (min. 6 karakter)');if(p)run(async()=>{await api(`users/${id}/password`,'POST',{password:p});toast('Password diganti')})}
+function delUsr(id){if(confirm('Hapus akun ini?'))run(async()=>{await api('users/'+id,'DELETE');usr()})}
+
+if(T)start();
+</script>
+</body>
+</html>
